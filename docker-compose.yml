@@ -1,0 +1,76 @@
+# Shared environment for every service that talks to the database.
+x-db-env: &db-env
+  POSTGRES_USER: ${POSTGRES_USER:-cloud}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cloud}
+  POSTGRES_DB: ${POSTGRES_DB:-cloud}
+  POSTGRES_HOST: db
+  POSTGRES_PORT: 5432
+
+services:
+  db:
+    image: postgres:16
+    container_name: cloud-activity3-db
+    environment:
+      <<: *db-env
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cloud} -d ${POSTGRES_DB:-cloud}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      target: dev
+    container_name: cloud-activity3-backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+      AUTH_BASE_URL: http://backend:80
+      STORAGE_DIR: /app/storage/files
+      GENERATE_SCHEMAS: "false"
+    ports:
+      - "8000:80"
+    volumes:
+      - ./app:/app/app            # hot reload
+      - ./migrations:/app/migrations
+      - ./storage:/app/storage    # persist uploaded blobs
+
+  # ------------------------------------------------------------------------
+  # Migration targets (run on demand: `docker compose --profile tools run --rm <name>`).
+  # ------------------------------------------------------------------------
+  make_migrations:
+    build:
+      context: .
+      target: dev
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+    volumes:
+      - ./app:/app/app
+      - ./migrations:/app/migrations
+    entrypoint: ["aerich", "migrate"]
+    profiles: ["tools"]
+
+  migrate:
+    build:
+      context: .
+      target: dev
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *db-env
+    volumes:
+      - ./migrations:/app/migrations
+    entrypoint: ["aerich", "upgrade"]
+    profiles: ["tools"]
+
+volumes:
+  pgdata:
